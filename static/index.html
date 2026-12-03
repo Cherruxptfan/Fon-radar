@@ -1,0 +1,258 @@
+
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fon Radar</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1020;color:#eef2ff;font-family:Arial,sans-serif;padding:18px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:22px}
+.logo{font-size:25px;font-weight:bold;color:#63a7ff}
+small,.muted{color:#8995ad}
+.panel{background:#151e32;border:1px solid #27344d;border-radius:15px;padding:16px;margin-bottom:15px}
+h2{font-size:18px;margin:5px 0 15px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{background:#1d2940;border-radius:12px;padding:13px}
+.stat b{display:block;font-size:21px;margin-top:8px}
+input,select,button{padding:12px;border-radius:10px;border:1px solid #34435e;background:#101a2d;color:white;font-size:14px}
+input{width:100%;margin-bottom:10px}
+button{cursor:pointer;background:#2768c9;border:0}
+.controls{display:flex;gap:8px;margin-bottom:12px}
+.controls select{flex:1;min-width:0}
+.fund{padding:13px 0;border-bottom:1px solid #29354b;cursor:pointer}
+.fund:last-child{border:0}
+.fundtop{display:flex;justify-content:space-between;gap:8px}
+.fundname{font-weight:bold}
+.positive{color:#35d69a}
+.negative{color:#ff737d}
+.tag{font-size:11px;background:#263653;padding:5px 8px;border-radius:8px}
+canvas{width:100%!important;max-height:260px}
+.row{display:flex;justify-content:space-between;gap:10px;margin:10px 0}
+.signal{font-size:20px;font-weight:bold}
+button.period{padding:8px 11px;margin:3px;background:#263653}
+button.active{background:#2768c9}
+#status{font-size:12px;color:#a5b5ce;margin-top:8px}
+</style>
+</head>
+<body>
+<header>
+<div><div class="logo">◈ FON RADAR</div><small>Canlı fon takip ve analiz</small></div>
+<div class="tag">TEFAS</div>
+</header>
+
+<div class="stats">
+<div class="stat"><small>Listelenen fon</small><b id="count">-</b></div>
+<div class="stat"><small>Veri sağlayıcı</small><b style="font-size:15px">TEFAS</b></div>
+</div>
+
+<div class="panel">
+<h2>Fon Ara</h2>
+<input id="search" placeholder="Fon kodu veya adı ara...">
+<div class="controls">
+<select id="type">
+<option value="all">Tüm fonlar</option>
+<option value="YAT">Yatırım fonları</option>
+<option value="EMK">Emeklilik fonları</option>
+</select>
+<button onclick="loadFunds()">Yenile</button>
+</div>
+<div id="funds"><p class="muted">Fonlar yükleniyor...</p></div>
+<div id="status">Veri bekleniyor...</div>
+</div>
+
+<div class="panel" id="detail">
+<h2>Fon Analizi</h2>
+<p class="muted">Analiz için listeden bir fon seç.</p>
+<div id="selected"></div>
+<div id="chartArea" style="display:none">
+<div class="row">
+<b id="fundTitle">-</b>
+<span id="change">-</span>
+</div>
+<div>
+<button class="period active" data-p="1m">1 Ay</button>
+<button class="period" data-p="3m">3 Ay</button>
+<button class="period" data-p="6m">6 Ay</button>
+<button class="period" data-p="1y">1 Yıl</button>
+<button class="period" data-p="3y">3 Yıl</button>
+<button class="period" data-p="5y">5 Yıl</button>
+</div>
+<canvas id="chart"></canvas>
+<div class="row"><span class="muted">Teknik değerlendirme</span><b id="signal">-</b></div>
+<div class="row"><span class="muted">RSI (14)</span><b id="rsi">-</b></div>
+<div class="row"><span class="muted">50 günlük ortalama</span><b id="sma">-</b></div>
+<p class="muted" id="explanation"></p>
+</div>
+</div>
+
+<p class="muted" style="font-size:11px;text-align:center">
+Fon Radar • Bilgilendirme amaçlı teknik analizdir. Yatırım tavsiyesi değildir.
+</p>
+
+<script>
+let allFunds=[];
+let selectedCode="";
+let currentPeriod="1y";
+let chart=null;
+
+const $=id=>document.getElementById(id);
+
+function get(obj,keys){
+ for(const k of keys){
+  if(obj[k]!==undefined && obj[k]!==null && obj[k]!=="") return obj[k];
+ }
+ const entries=Object.entries(obj);
+ for(const k of keys){
+  const found=entries.find(([key])=>key.toLowerCase().includes(k.toLowerCase()));
+  if(found && found[1]!==null && found[1]!=="") return found[1];
+ }
+ return "";
+}
+function num(v){
+ if(typeof v==="number")return v;
+ if(!v)return NaN;
+ let s=String(v).replace("%","").trim();
+ if(s.includes(",") && s.includes("."))s=s.replace(/\./g,"").replace(",",".");
+ else s=s.replace(",",".");
+ return Number(s);
+}
+function codeOf(f){
+ return String(get(f,["code","kod","fon_kodu","fund_code","symbol"]));
+}
+function nameOf(f){
+ return String(get(f,["name","ad","fon_adi","title","fund_name"])||codeOf(f));
+}
+function priceOf(f){
+ return get(f,["price","fiyat","nav","unit_price","birim_pay_degeri"]);
+}
+function renderFunds(){
+ const q=$("search").value.toLocaleLowerCase("tr");
+ const list=allFunds.filter(f=>
+  (nameOf(f)+" "+codeOf(f)).toLocaleLowerCase("tr").includes(q)
+ );
+ $("count").textContent=allFunds.length;
+ $("funds").innerHTML="";
+ if(!list.length){
+  $("funds").innerHTML='<p class="muted">Fon bulunamadı.</p>';return;
+ }
+ list.slice(0,150).forEach(f=>{
+  const code=codeOf(f);
+  const name=nameOf(f);
+  const price=priceOf(f);
+  const change=get(f,["daily_return","daily_change","gunluk_getiri","change","return"]);
+  const el=document.createElement("div");
+  el.className="fund";
+  el.innerHTML=`<div class="fundtop"><span class="fundname">${name} <span class="tag">${code}</span></span><b>${price||"-"}</b></div>
+  <small>${change!==""?"Değişim: "+change:"Fon detayını görmek için dokun"}</small>`;
+  el.onclick=()=>selectFund(code,name);
+  $("funds").appendChild(el);
+ });
+}
+async function loadFunds(){
+ $("status").textContent="Canlı fon verileri alınıyor...";
+ $("funds").innerHTML='<p class="muted">Yükleniyor...</p>';
+ try{
+  const r=await fetch("/api/funds?tip="+$("type").value);
+  if(!r.ok)throw Error("Sunucu hatası: "+r.status);
+  const j=await r.json();
+  allFunds=Array.isArray(j)?j:(j.data||[]);
+  renderFunds();
+  $("status").textContent="Veri kaynağı: "+(j.provider||"TEFAS")+(j.cached?" • Önbellekten":" • Güncel sorgu");
+ }catch(e){
+  $("funds").innerHTML='<p class="negative">Veriler alınamadı. Sunucu çalışıyor mu kontrol edin.</p>';
+  $("status").textContent=e.message;
+ }
+}
+$("search").addEventListener("input",renderFunds);
+$("type").addEventListener("change",loadFunds);
+
+async function selectFund(code,name){
+ if(!code || code==="undefined"){
+  $("status").textContent="Bu fonun kodu okunamadı.";return;
+ }
+ selectedCode=code;
+ $("chartArea").style.display="block";
+ $("fundTitle").textContent=name+" ("+code+")";
+ $("selected").textContent="Geçmiş fiyat verileri yükleniyor...";
+ await loadHistory();
+}
+async function loadHistory(){
+ $("selected").textContent="Grafik yükleniyor...";
+ try{
+  const r=await fetch(`/api/fund/${encodeURIComponent(selectedCode)}/history?period=${currentPeriod}`);
+  if(!r.ok)throw Error("Geçmiş veri alınamadı: "+r.status);
+  const j=await r.json();
+  const points=j.points||[];
+  if(!points.length)throw Error("Bu fon için grafik verisi bulunamadı.");
+  const values=points.map(p=>Number(p.price)).filter(Number.isFinite);
+  const labels=points.filter(p=>Number.isFinite(Number(p.price))).map(p=>p.date);
+  drawChart(labels,values);
+  analyze(values);
+  $("selected").textContent="Veri kaynağı: "+(j.provider||"TEFAS");
+  $("change").textContent=values.length>1?
+   ((values.at(-1)/values[0]-1)*100).toFixed(2)+"% dönem değişimi":"";
+  $("change").className=values.at(-1)>=values[0]?"positive":"negative";
+ }catch(e){
+  $("selected").textContent=e.message;
+  $("signal").textContent="Veri yok";
+  $("explanation").textContent="Grafik analizi için geçmiş fiyat verisi gerekli.";
+ }
+}
+function drawChart(labels,values){
+ const ctx=$("chart").getContext("2d");
+ if(chart)chart.destroy();
+ chart=new Chart(ctx,{
+  type:"line",
+  data:{labels,datasets:[{
+   label:"Fon fiyatı",data:values,
+   borderColor:"#62a5ff",backgroundColor:"rgba(98,165,255,.12)",
+   fill:true,tension:.25,pointRadius:0,borderWidth:2
+  }]},
+  options:{responsive:true,interaction:{intersect:false,mode:"index"},
+   plugins:{legend:{display:false}},
+   scales:{x:{ticks:{color:"#8995ad",maxTicksLimit:6},grid:{display:false}},
+   y:{ticks:{color:"#8995ad"},grid:{color:"#29354b"}}}}
+ });
+}
+function analyze(v){
+ const last=v.at(-1);
+ const avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
+ const sma=v.length>=50?avg(v.slice(-50)):avg(v);
+ let gains=0,losses=0;
+ const recent=v.slice(-15);
+ for(let i=1;i<recent.length;i++){
+  const d=recent[i]-recent[i-1];
+  if(d>0)gains+=d;else losses-=d;
+ }
+ const rs=losses===0?100:gains/losses;
+ const rsi=100-(100/(1+rs));
+ $("rsi").textContent=v.length<15?"Yetersiz veri":rsi.toFixed(1);
+ $("sma").textContent=sma.toFixed(4);
+ let signal="BEKLE",reason="Belirgin teknik üstünlük yok.";
+ if(last>sma && rsi>=50 && rsi<70){
+  signal="POZİTİF";reason="Fiyat ortalamanın üzerinde ve RSI pozitif bölgede.";
+ }else if(last<sma && rsi<50){
+  signal="NEGATİF";reason="Fiyat ortalamanın altında ve RSI zayıf.";
+ }else if(rsi>=70){
+  signal="DİKKAT";reason="RSI aşırı alım bölgesinde olabilir.";
+ }else if(rsi<30){
+  signal="DİKKAT";reason="RSI aşırı satım bölgesinde olabilir.";
+ }
+ $("signal").textContent=signal;
+ $("explanation").textContent=reason+" Bu otomatik gösterge tek başına alım-satım kararı vermez.";
+}
+document.querySelectorAll(".period").forEach(b=>{
+ b.onclick=()=>{
+  document.querySelectorAll(".period").forEach(x=>x.classList.remove("active"));
+  b.classList.add("active");
+  currentPeriod=b.dataset.p;
+  if(selectedCode)loadHistory();
+ };
+});
+loadFunds();
+</script>
+</body>
+</html>
